@@ -1,7 +1,5 @@
 ﻿# ROG-Battery-Tray
 
-个人自用的小工具集合：能用、下载下来就能跑的那种。
-
 ---
 
 ## ROG 外设电量（ROG Battery Tray）
