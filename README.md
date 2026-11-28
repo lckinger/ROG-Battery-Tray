@@ -1,4 +1,4 @@
-# ai-project
+﻿# ROG-Battery-Tray
 
 个人自用的小工具集合：能用、下载下来就能跑的那种。
 
@@ -29,7 +29,7 @@ Windows 托盘小工具：常驻任务栏，读取华硕 ROG **键盘 / 鼠标 /
 
 **安装包（免安装，含 Python 运行时，解压即用）**
 
-👉 **[ROG-Battery-Tray-v1.1.zip](https://github.com/lckinger/ai-project/raw/main/ROG-Battery-Tray-v1.1.zip)** （约 12 MB）
+👉 **[ROG-Battery-Tray-v1.1.zip](https://github.com/lckinger/ROG-Battery-Tray/raw/main/ROG-Battery-Tray-v1.1.zip)** （约 12 MB）
 
 - 解压后双击 `启动 ROG 电量.bat`，托盘出现图标即可。
 - 开机自启、卸载、协议说明见 [rog-battery-tray/README.md](rog-battery-tray/README.md)。
