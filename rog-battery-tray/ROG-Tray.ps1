@@ -710,7 +710,16 @@ function Do-Update {
             $script:udlg.Status.Text = "正在下载更新 $i / $($files.Count)：$rel"
             [System.Windows.Forms.Application]::DoEvents()
             $tmp = Join-Path $tmpDir ([System.IO.Path]::GetFileName($rel))
-            Invoke-WebRequest -Uri ([string]$f.url) -OutFile $tmp -TimeoutSec 20 -UseBasicParsing
+            $u = [string]$f.url
+            $ok = $false
+            foreach ($tu in @($u, ('https://gh-proxy.com/' + $u))) {
+                try {
+                    Invoke-WebRequest -Uri $tu -OutFile $tmp -TimeoutSec 20 -UseBasicParsing
+                    $ok = $true; break
+                }
+                catch { $ok = $false }
+            }
+            if (-not $ok) { throw "下载失败：$rel" }
             $fi = Get-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
             if (-not $fi -or $fi.Length -lt 200) { throw "下载失败：$rel" }
         }
