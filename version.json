@@ -1,0 +1,27 @@
+{
+  "version": "1.1.0",
+  "date": "2026-11-29",
+  "notes": "本次更新内容：\n- 右键菜单新增「检查更新」，有新版本时显示版本号并标红点\n- 更新弹窗：展示新版本说明，可一键立即更新（只下载源码，不含安装包）\n- 托盘图标数字改为 Bahnschrift Bold、深色字、按墨迹自适应到最大\n- 菜单与面板进一步收窄，更贴合系统托盘风格\n- 后台下载支持 gh-proxy 加速，失败自动回退",
+  "files": [
+    {
+      "path": "ROG-Tray.ps1",
+      "url": "https://raw.githubusercontent.com/lckinger/ROG-Battery-Tray/main/rog-battery-tray/ROG-Tray.ps1"
+    },
+    {
+      "path": "ROG-Icon.ps1",
+      "url": "https://raw.githubusercontent.com/lckinger/ROG-Battery-Tray/main/rog-battery-tray/ROG-Icon.ps1"
+    },
+    {
+      "path": "watchdog.ps1",
+      "url": "https://raw.githubusercontent.com/lckinger/ROG-Battery-Tray/main/rog-battery-tray/watchdog.ps1"
+    },
+    {
+      "path": "check-update.ps1",
+      "url": "https://raw.githubusercontent.com/lckinger/ROG-Battery-Tray/main/rog-battery-tray/check-update.ps1"
+    },
+    {
+      "path": "apply-update.ps1",
+      "url": "https://raw.githubusercontent.com/lckinger/ROG-Battery-Tray/main/rog-battery-tray/apply-update.ps1"
+    }
+  ]
+}
