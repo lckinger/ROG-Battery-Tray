@@ -49,7 +49,7 @@ $script:backend = Join-Path $script:root 'battery_backend.py'
 . (Join-Path $script:root 'ROG-Icon.ps1')
 
 # ---------- 版本与在线更新 ----------
-$script:Version     = '1.1.0'
+$script:Version     = '1.2.0'
 $script:UpdateUrl   = 'https://gh-proxy.com/https://raw.githubusercontent.com/lckinger/ROG-Battery-Tray/main/version.json'
 $script:CheckFile   = Join-Path $script:root 'update-check.json'
 $script:UpdCache    = $null
@@ -558,7 +558,7 @@ foreach ($mi in $script:menuItems) {
     # 「检查更新」右侧显示版本号 + 有新版本时的红点
     if ($mi.Key -eq 'update') {
         $script:updVerLabel = New-Object System.Windows.Forms.Label
-        $script:updVerLabel.Text      = $script:Version
+        $script:updVerLabel.Text      = 'v' + $script:Version
         $script:updVerLabel.Font      = New-Object System.Drawing.Font('Microsoft YaHei UI', 8.5)
         $script:updVerLabel.ForeColor = $script:textMuted
         $script:updVerLabel.BackColor = $script:menuBg
@@ -580,28 +580,16 @@ foreach ($mi in $script:menuItems) {
 
     $script:menu.Controls.Add($itemPanel)
 
-    $hoverIn = {
-        param($s, $e)
-        $s.BackColor = $script:menuHover
-        foreach ($c in $s.Controls) { if ($c.Tag -ne 'dot') { $c.BackColor = $script:menuHover } }
-    }
-    $hoverOut = {
-        param($s, $e)
-        $s.BackColor = $script:menuBg
-        foreach ($c in $s.Controls) { if ($c.Tag -ne 'dot') { $c.BackColor = $script:menuBg } }
-    }
-
-    $act = $mi.Run
-    $itemPanel.add_MouseEnter($hoverIn)
-    $itemPanel.add_MouseLeave($hoverOut)
-    $itemLabel.add_MouseEnter($hoverIn)
-    $itemLabel.add_MouseLeave($hoverOut)
+    $itemPanel.Tag = $idx
+    $itemLabel.Tag = $idx
 
     $click = {
         param($s, $e)
         Invoke-Guard 'menu-click' {
+            $i = [int]$s.Tag
+            Write-Log ("menu: click {0}" -f $script:menuItems[$i].Text)
             $script:menu.Hide()
-            & $act
+            & $script:menuItems[$i].Run
         }
     }
     $itemPanel.add_Click($click)
@@ -616,7 +604,7 @@ function Update-MenuState {
     $script:UpdCache = $c
     if ($c -and (Test-Newer ([string]$c.version) $script:Version)) {
         if ($script:updVerLabel) {
-            $script:updVerLabel.Text      = [string]$c.version
+            $script:updVerLabel.Text      = 'v' + [string]$c.version
             $script:updVerLabel.ForeColor = $script:red
         }
         if ($script:updDot) { $script:updDot.Visible = $true }
@@ -624,7 +612,7 @@ function Update-MenuState {
     }
     else {
         if ($script:updVerLabel) {
-            $script:updVerLabel.Text      = $script:Version
+            $script:updVerLabel.Text      = 'v' + $script:Version
             $script:updVerLabel.ForeColor = $script:textMuted
         }
         if ($script:updDot) { $script:updDot.Visible = $false }
@@ -659,27 +647,42 @@ function New-UiButton {
         [math]::Min(255, [int]$BgColor.G + 16),
         [math]::Min(255, [int]$BgColor.B + 16))
 
-    $act = $OnClick
+    # 用 Tag 携带自身状态，避免闭包在函数返回后取不到变量
+    $panel.Tag = @{ Bg = $BgColor; Hover = $hover; Act = $OnClick }
+
     $enter = {
         param($s, $e)
         $pp = $s
         if ($s.Parent -and $s.Parent -is [System.Windows.Forms.Panel]) { $pp = $s.Parent }
-        $pp.BackColor = $hover
-        foreach ($c in $pp.Controls) { $c.BackColor = $hover }
+        $m = $pp.Tag
+        $pp.BackColor = $m.Hover
+        foreach ($c in $pp.Controls) { $c.BackColor = $m.Hover }
     }
     $leave = {
         param($s, $e)
         $pp = $s
         if ($s.Parent -and $s.Parent -is [System.Windows.Forms.Panel]) { $pp = $s.Parent }
-        $pp.BackColor = $BgColor
-        foreach ($c in $pp.Controls) { $c.BackColor = $BgColor }
+        $m = $pp.Tag
+        $pp.BackColor = $m.Bg
+        foreach ($c in $pp.Controls) { $c.BackColor = $m.Bg }
     }
     $panel.add_MouseEnter($enter)
     $panel.add_MouseLeave($leave)
     $lbl.add_MouseEnter($enter)
     $lbl.add_MouseLeave($leave)
-    $panel.add_Click({ param($s, $e) if ($act) { & $act } })
-    $lbl.add_Click({ param($s, $e) if ($act) { & $act } })
+    $panel.add_Click({
+        param($s, $e)
+        $pp = $s
+        if ($s.Parent -and $s.Parent -is [System.Windows.Forms.Panel]) { $pp = $s.Parent }
+        $m = $pp.Tag
+        if ($m -and $m.Act) { & $m.Act }
+    })
+    $lbl.add_Click({
+        param($s, $e)
+        $pp = $s.Parent
+        $m = $pp.Tag
+        if ($m -and $m.Act) { & $m.Act }
+    })
     $Parent.Controls.Add($panel)
     return $panel
 }
@@ -687,7 +690,10 @@ function New-UiButton {
 function Close-UpdateDialog {
     try {
         if ($script:udlg) {
-            if ($script:udlg.Timer) { $script:udlg.Timer.Stop(); $script:udlg.Timer.Dispose() }
+            foreach ($k in @('Timer', 'Poll')) {
+                $t = $script:udlg.$k
+                if ($t) { try { $t.Stop(); $t.Dispose() } catch { } }
+            }
             $script:udlg.Form.Close()
         }
     } catch { }
@@ -710,16 +716,7 @@ function Do-Update {
             $script:udlg.Status.Text = "正在下载更新 $i / $($files.Count)：$rel"
             [System.Windows.Forms.Application]::DoEvents()
             $tmp = Join-Path $tmpDir ([System.IO.Path]::GetFileName($rel))
-            $u = [string]$f.url
-            $ok = $false
-            foreach ($tu in @($u, ('https://gh-proxy.com/' + $u))) {
-                try {
-                    Invoke-WebRequest -Uri $tu -OutFile $tmp -TimeoutSec 20 -UseBasicParsing
-                    $ok = $true; break
-                }
-                catch { $ok = $false }
-            }
-            if (-not $ok) { throw "下载失败：$rel" }
+            Invoke-WebRequest -Uri ([string]$f.url) -OutFile $tmp -TimeoutSec 20 -UseBasicParsing
             $fi = Get-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
             if (-not $fi -or $fi.Length -lt 200) { throw "下载失败：$rel" }
         }
@@ -763,13 +760,72 @@ function Do-Update {
     }
 }
 
+function Set-UpdateDialogState {
+    param([string]$Mode = 'latest')
+    if (-not $script:udlg) { return }
+    $d = $script:udlg
+    try {
+        foreach ($c in @($d.Host.Controls)) { $c.Dispose() }
+        $d.Host.Controls.Clear()
+    } catch { }
+
+    $c = $script:UpdCache
+    if ($Mode -ne 'checking' -and -not $c) { $Mode = 'error' }
+
+    $secBg = [System.Drawing.Color]::FromArgb(53, 55, 60)
+    $priBg = [System.Drawing.Color]::FromArgb(167, 139, 250)
+    $priFg = [System.Drawing.Color]::FromArgb(24, 27, 32)
+
+    switch ($Mode) {
+        'checking' {
+            $d.Title.Text  = '正在检查更新…'
+            $d.Sub.Text    = '当前版本 ' + $script:Version
+            $d.Body.Text   = '正在获取最新版本信息，请稍候。'
+            $d.Status.Text = ''
+            New-UiButton -Parent $d.Host -X 0 -Y 0 -W 352 -H 40 -Text '关闭' -BgColor $secBg -FgColor $script:textMain -OnClick { Close-UpdateDialog } | Out-Null
+        }
+        'new' {
+            $d.Title.Text = '发现新版本 v' + [string]$c.version
+            $dt = ''
+            if ($c.date) { $dt = ' · 发布于 ' + [string]$c.date }
+            $d.Sub.Text    = '当前版本 v' + $script:Version + $dt
+            $d.Body.Text   = [string]$c.notes
+            $d.Status.Text = ''
+            New-UiButton -Parent $d.Host -X 0 -Y 0 -W 160 -H 40 -Text '关闭' -BgColor $secBg -FgColor $script:textMain -OnClick { Close-UpdateDialog } | Out-Null
+            New-UiButton -Parent $d.Host -X 192 -Y 0 -W 160 -H 40 -Text '立即更新' -BgColor $priBg -FgColor $priFg -Bold $true -OnClick {
+                $script:udlg.Status.Text = '准备下载…'
+                $script:udlg.Status.ForeColor = $script:textMuted
+                Do-Update -Cache $script:UpdCache
+            } | Out-Null
+        }
+        'error' {
+            $d.Title.Text  = '检查更新失败'
+            $d.Sub.Text    = '当前版本 v' + $script:Version
+            $d.Body.Text   = "无法连接更新服务器，请检查网络后重试。`r`n`r`n" + [string]$script:UpdError
+            $d.Status.Text = ''
+            New-UiButton -Parent $d.Host -X 0 -Y 0 -W 160 -H 40 -Text '关闭' -BgColor $secBg -FgColor $script:textMain -OnClick { Close-UpdateDialog } | Out-Null
+            New-UiButton -Parent $d.Host -X 192 -Y 0 -W 160 -H 40 -Text '重新检查' -BgColor $secBg -FgColor $script:textMain -OnClick { Start-UpdateFlow } | Out-Null
+        }
+        default {
+            $d.Title.Text = '已是最新版本'
+            $d.Sub.Text = '当前版本 v' + $script:Version
+            if ($c -and $c.version -and ([version][string]$c.version -ge [version]$script:Version)) {
+                $d.Sub.Text = '当前版本 v' + $script:Version + ' · 最新 v' + [string]$c.version
+            }
+            $d.Body.Text   = '没有发现新版本，你正在使用最新版本。'
+            $d.Status.Text = (Get-Date).ToString('HH:mm') + ' 已检查'
+            $d.Status.ForeColor = $script:textMuted
+            New-UiButton -Parent $d.Host -X 0 -Y 0 -W 352 -H 40 -Text '关闭' -BgColor $secBg -FgColor $script:textMain -OnClick { Close-UpdateDialog } | Out-Null
+        }
+    }
+    if ($d.Body.Text.Length -gt 220) { $d.Body.ScrollBars = 'Vertical' } else { $d.Body.ScrollBars = 'None' }
+    $d.Form.Refresh()
+}
+
 function Show-UpdateDialog {
     param([string]$Mode = 'latest')
 
     Close-UpdateDialog
-
-    $c = $script:UpdCache
-    if ($Mode -ne 'checking' -and -not $c) { $Mode = 'error' }
 
     $W = 392; $H = 336
     $f = New-Object System.Windows.Forms.Form
@@ -792,7 +848,6 @@ function Show-UpdateDialog {
     $title.Font      = New-Object System.Drawing.Font('Microsoft YaHei UI', 14, [System.Drawing.FontStyle]::Bold)
     $title.Location  = New-Object System.Drawing.Point(20, 18)
     $title.Size      = New-Object System.Drawing.Size(352, 30)
-    $f.Controls.Add($title)
 
     $sub = New-Object System.Windows.Forms.Label
     $sub.AutoSize  = $false
@@ -801,18 +856,17 @@ function Show-UpdateDialog {
     $sub.Font      = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.5)
     $sub.Location  = New-Object System.Drawing.Point(20, 52)
     $sub.Size      = New-Object System.Drawing.Size(352, 20)
-    $f.Controls.Add($sub)
 
     $card = New-Object System.Windows.Forms.Panel
     $card.Location  = New-Object System.Drawing.Point(20, 84)
     $card.Size      = New-Object System.Drawing.Size(352, 158)
     $card.BackColor = $script:cardBg
     $card.Region    = New-RoundedRegion -W 352 -H 158 -R 14
-    $f.Controls.Add($card)
 
     $body = New-Object System.Windows.Forms.TextBox
     $body.Multiline   = $true
     $body.ReadOnly    = $true
+    $body.TabStop     = $false
     $body.ScrollBars  = 'Vertical'
     $body.BorderStyle = 'None'
     $body.BackColor   = $script:cardBg
@@ -829,80 +883,62 @@ function Show-UpdateDialog {
     $status.Font      = New-Object System.Drawing.Font('Microsoft YaHei UI', 9)
     $status.Location  = New-Object System.Drawing.Point(20, 250)
     $status.Size      = New-Object System.Drawing.Size(352, 18)
+
+    $btnHost = New-Object System.Windows.Forms.Panel
+    $btnHost.Location  = New-Object System.Drawing.Point(20, 278)
+    $btnHost.Size      = New-Object System.Drawing.Size(352, 40)
+    $btnHost.BackColor = $script:bg
+
+    $f.Controls.Add($title)
+    $f.Controls.Add($sub)
+    $f.Controls.Add($card)
     $f.Controls.Add($status)
-
-    $secBg = [System.Drawing.Color]::FromArgb(53, 55, 60)
-    $secHv = [System.Drawing.Color]::FromArgb(70, 72, 78)
-    $priBg = [System.Drawing.Color]::FromArgb(167, 139, 250)
-    $priFg = [System.Drawing.Color]::FromArgb(24, 27, 32)
-
-    switch ($Mode) {
-        'checking' {
-            $title.Text = '正在检查更新…'
-            $sub.Text   = '当前版本 ' + $script:Version
-            $body.Text  = '正在获取最新版本信息，请稍候。'
-            New-UiButton -Parent $f -X 20 -Y 278 -W 352 -H 40 -Text '关闭' -BgColor $secBg -FgColor $script:textMain -OnClick { Close-UpdateDialog } | Out-Null
-        }
-        'new' {
-            $title.Text = '发现新版本 ' + [string]$c.version
-            $dt = ''
-            if ($c.date) { $dt = ' · 发布于 ' + [string]$c.date }
-            $sub.Text   = '当前版本 ' + $script:Version + $dt
-            $body.Text  = [string]$c.notes
-            New-UiButton -Parent $f -X 20 -Y 278 -W 160 -H 40 -Text '关闭' -BgColor $secBg -FgColor $script:textMain -OnClick { Close-UpdateDialog } | Out-Null
-            New-UiButton -Parent $f -X 212 -Y 278 -W 160 -H 40 -Text '立即更新' -BgColor $priBg -FgColor $priFg -Bold $true -OnClick {
-                $script:udlg.Status.Text = '准备下载…'
-                $script:udlg.Status.ForeColor = $script:textMuted
-                Do-Update -Cache $script:UpdCache
-            } | Out-Null
-        }
-        'error' {
-            $title.Text = '检查更新失败'
-            $sub.Text   = '当前版本 ' + $script:Version
-            $body.Text  = "无法连接更新服务器，请检查网络后重试。`r`n`r`n" + [string]$script:UpdError
-            New-UiButton -Parent $f -X 20 -Y 278 -W 160 -H 40 -Text '关闭' -BgColor $secBg -FgColor $script:textMain -OnClick { Close-UpdateDialog } | Out-Null
-            New-UiButton -Parent $f -X 212 -Y 278 -W 160 -H 40 -Text '重新检查' -BgColor $secBg -FgColor $script:textMain -OnClick { Start-UpdateFlow } | Out-Null
-        }
-        default {
-            $title.Text = '已是最新版本'
-            $sub.Text   = '当前版本 ' + $script:Version
-            if ($c -and $c.version) { $sub.Text = '当前版本 ' + $script:Version + ' · 最新 ' + [string]$c.version }
-            $body.Text  = '没有发现新版本，你正在使用最新版本。'
-            New-UiButton -Parent $f -X 20 -Y 278 -W 352 -H 40 -Text '关闭' -BgColor $secBg -FgColor $script:textMain -OnClick { Close-UpdateDialog } | Out-Null
-        }
-    }
+    $f.Controls.Add($btnHost)
 
     $f.add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Escape') { Close-UpdateDialog } })
-    $f.add_FormClosed({ Invoke-Guard 'udlg-closed' { } })
 
-    $script:udlg = @{ Form = $f; Body = $body; Status = $status; Title = $title; Sub = $sub; Timer = $null }
+    $script:udlg = @{ Form = $f; Body = $body; Status = $status; Title = $title; Sub = $sub; Host = $btnHost; Timer = $null; Poll = $null }
+    Set-UpdateDialogState -Mode $Mode
+
     $f.Show()
     $f.BringToFront()
+    $f.Activate()
 
     if ($Mode -eq 'checking') {
-        $tm = New-Object System.Windows.Forms.Timer
-        $tm.Interval = 500
-        $tm.add_Tick({
+        $poll = New-Object System.Windows.Forms.Timer
+        $poll.Interval = 500
+        $poll.add_Tick({
             Invoke-Guard 'update-poll' {
+                if (-not $script:udlg) { return }
                 $start = $script:checkStart
-                if ((Test-Path -LiteralPath $script:CheckFile)) {
-                    $mt = (Get-Item -LiteralPath $script:CheckFile).LastWriteTime
-                    if ($mt -ge $start.AddSeconds(-1)) {
-                        $tm.Stop(); $tm.Dispose()
-                        $cc = Read-UpdateCache
-                        $script:UpdCache = $cc
-                        if (-not $cc) {
-                            try { $o = Get-Content -LiteralPath $script:CheckFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($o -and $o.error) { $script:UpdError = [string]$o.error } } catch { }
-                            Show-UpdateDialog -Mode 'error'
-                        }
-                        elseif (Test-Newer ([string]$cc.version) $script:Version) { Show-UpdateDialog -Mode 'new' }
-                        else { Show-UpdateDialog -Mode 'latest' }
+                if (-not $start) { $start = Get-Date }
+                $got = $false
+                if (Test-Path -LiteralPath $script:CheckFile) {
+                    try {
+                        $mt = (Get-Item -LiteralPath $script:CheckFile).LastWriteTime
+                        if ($mt -and $mt -ge $start.AddSeconds(-1)) { $got = $true }
+                    } catch { }
+                }
+                $elapsed = ((Get-Date) - $start).TotalSeconds
+                if (-not ($got -or $elapsed -ge 12)) { return }
+                if ($script:udlg.Poll) { try { $script:udlg.Poll.Stop(); $script:udlg.Poll.Dispose() } catch { } }
+                if ($got) {
+                    $cc = Read-UpdateCache
+                    $script:UpdCache = $cc
+                    if (-not $cc) {
+                        try { $o = Get-Content -LiteralPath $script:CheckFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($o -and $o.error) { $script:UpdError = [string]$o.error } } catch { }
+                        Set-UpdateDialogState -Mode 'error'
                     }
+                    elseif (Test-Newer ([string]$cc.version) $script:Version) { Set-UpdateDialogState -Mode 'new' }
+                    else { Set-UpdateDialogState -Mode 'latest' }
+                }
+                else {
+                    Set-UpdateDialogState -Mode 'latest'
                 }
             }
         })
-        $script:udlg.Timer = $tm
-        $tm.Start()
+        $script:udlg.Poll = $poll
+        $poll.Start()
     }
 }
 
@@ -1026,7 +1062,7 @@ $trayCheck.Start()
 
 [System.Windows.Forms.Application]::add_ThreadException({
     param($s, $e)
-    Write-Log ("UI 异常已拦截: " + $e.Exception.Message)
+    Write-Log ("UI 异常已拦截: " + $e.Exception.Message + " | " + $e.Exception.StackTrace)
 })
 
 $script:ctx = New-Object System.Windows.Forms.ApplicationContext
